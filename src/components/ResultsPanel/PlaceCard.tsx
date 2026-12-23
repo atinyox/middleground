@@ -38,7 +38,7 @@ export function PlaceCard({ place }: Props) {
     }
   }
 
-  const mapsUrl = `https://www.google.com/maps/place/?q=place_id:${place.placeId}`
+  const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([place.name, place.address].filter(Boolean).join(', '))}&query_place_id=${encodeURIComponent(place.placeId)}`
   const yelpUrl = `https://www.yelp.com/search?find_desc=${encodeURIComponent(place.name)}&find_loc=${encodeURIComponent(place.address)}`
 
   return (
