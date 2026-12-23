@@ -54,7 +54,8 @@ export function PlaceCard({ place }: Props) {
         }`}
     >
       <div className="flex gap-3">
-        {place.photoRef && (
+        {/* Google may bill each photo load, so only load it for the selected card */}
+        {isSelected && place.photoRef && (
           <img
             src={place.photoRef}
             alt={place.name}
