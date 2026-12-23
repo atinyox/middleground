@@ -15,6 +15,8 @@ export interface PlaceResult {
   address: string
   location: LatLng
   cuisine?: string
+  /** City and state near the midpoint, used when the address has no city */
+  area?: string
 }
 
 export type SearchStatus = 'idle' | 'computing' | 'searching' | 'done' | 'error'

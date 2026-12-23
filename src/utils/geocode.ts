@@ -28,10 +28,17 @@ function toSuggestion(f: PhotonFeature): AddressSuggestion {
   return { label: [...new Set(parts)].join(', '), location: { lat, lng } }
 }
 
+async function photonFeatures(
+  path: string,
+  params: Record<string, string>,
+  options?: { signal?: AbortSignal; timeoutMs?: number }
+): Promise<PhotonFeature[]> {
+  const res = await fetchOk(`${PHOTON_URL}/${path}?${new URLSearchParams(params)}`, options)
+  return ((await res.json()) as { features?: PhotonFeature[] }).features ?? []
+}
+
 async function photon(path: string, params: Record<string, string>, signal?: AbortSignal) {
-  const res = await fetchOk(`${PHOTON_URL}/${path}?${new URLSearchParams(params)}`, { signal })
-  const data = (await res.json()) as { features?: PhotonFeature[] }
-  return (data.features ?? []).map(toSuggestion).filter((s) => s.label)
+  return (await photonFeatures(path, params, { signal })).map(toSuggestion).filter((s) => s.label)
 }
 
 /** Address suggestions as the user types, preferring places near `near`. */
@@ -57,4 +64,19 @@ export async function reverseGeocode({ lat, lng }: LatLng): Promise<string> {
     // Fall through: the pin's position is what matters for the search
   }
   return `${lat.toFixed(5)}, ${lng.toFixed(5)}`
+}
+
+/** "City, State" for a point, or undefined if it can't be looked up quickly. */
+export async function lookupArea({ lat, lng }: LatLng): Promise<string | undefined> {
+  try {
+    const [hit] = await photonFeatures(
+      'reverse',
+      { lat: String(lat), lon: String(lng), limit: '1', lang: 'en' },
+      { timeoutMs: 4000 }
+    )
+    const { city, state } = hit?.properties ?? {}
+    return city && [city, state].filter(Boolean).join(', ')
+  } catch {
+    return undefined
+  }
 }
