@@ -11,7 +11,7 @@ export function useMidpointSearch() {
 
   const runSearch = useCallback(async () => {
     // Read fresh from store so stale closures don't cause missed updates
-    const { addresses, bobaMode, setSelectedPlaceId } = useAppStore.getState()
+    const { addresses, mode, setSelectedPlaceId } = useAppStore.getState()
     const geocoded = addresses
       .filter((a) => a.geocoded !== null)
       .map((a) => a.geocoded!)
@@ -32,7 +32,7 @@ export function useMidpointSearch() {
     })
 
     try {
-      const result = await searchPlaces(midpoint, bobaMode)
+      const result = await searchPlaces(midpoint, mode)
       if (search !== latestSearch) return
       setSearchState({ status: 'done', ...result })
     } catch (err) {

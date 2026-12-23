@@ -9,6 +9,7 @@ import {
   RADIUS_STEPS,
   TILEJSON_URL,
 } from '../constants'
+import type { SearchMode } from '../constants/modes'
 import { haversineDistance } from './geo'
 import { lookupArea } from './geocode'
 import { fetchOk } from './http'
@@ -20,6 +21,7 @@ export interface PlacesSearchResult {
 }
 
 const BOBA_NAME = 'boba|bubble tea|milk tea'
+const BOBA_REGEX = new RegExp(BOBA_NAME, 'i')
 
 // Places OpenStreetMap tags as restaurants that aren't somewhere to meet for a meal
 const NOT_A_RESTAURANT = /do(ugh)?nuts?\b|dining (commons|hall)|cafeteria|food court|catering|banquet/i
@@ -43,12 +45,14 @@ interface OverpassElement {
   tags?: Record<string, string>
 }
 
-function overpassQuery({ lat, lng }: LatLng, radius: number, bobaMode: boolean): string {
+function overpassQuery({ lat, lng }: LatLng, radius: number, mode: SearchMode): string {
   const around = `nwr(around:${radius},${lat.toFixed(5)},${lng.toFixed(5)})`
   const food = '[amenity~"^(restaurant|fast_food|cafe)$"]'
-  const filters = bobaMode
-    ? [`${food}[cuisine~"bubble_tea"][name]`, `${food}[name~"${BOBA_NAME}",i]`, '[shop="bubble_tea"][name]']
-    : ['[amenity="restaurant"][name]']
+  const filters = {
+    restaurants: ['[amenity="restaurant"][name]'],
+    boba: [`${food}[cuisine~"bubble_tea"][name]`, `${food}[name~"${BOBA_NAME}",i]`, '[shop="bubble_tea"][name]'],
+    bars: ['[amenity~"^(bar|pub|biergarten)$"][name]'],
+  }[mode]
   return `[out:json][timeout:10];(${filters.map((f) => `${around}${f};`).join('')});out center tags;`
 }
 
@@ -67,20 +71,20 @@ function fromOverpass(el: OverpassElement): PlaceResult | null {
   }
 }
 
-async function searchOverpass(midpoint: LatLng, bobaMode: boolean): Promise<PlacesSearchResult> {
+async function searchOverpass(midpoint: LatLng, mode: SearchMode): Promise<PlacesSearchResult> {
   let places: PlaceResult[] = []
   let radius = RADIUS_STEPS[0]
   for (radius of RADIUS_STEPS) {
     const res = await fetchOk(OVERPASS_URL, {
       method: 'POST',
-      body: new URLSearchParams({ data: overpassQuery(midpoint, radius, bobaMode) }),
+      body: new URLSearchParams({ data: overpassQuery(midpoint, radius, mode) }),
       timeoutMs: 8000,
     })
     const data = (await res.json()) as { elements: OverpassElement[]; remark?: string }
     // Overpass reports its own timeouts as HTTP 200 with a "remark"
     if (data.remark?.includes('error')) throw new Error(data.remark)
     places = data.elements.map(fromOverpass).filter(
-      (p): p is PlaceResult => p !== null && (bobaMode || !NOT_A_RESTAURANT.test(p.name))
+      (p): p is PlaceResult => p !== null && (mode !== 'restaurants' || !NOT_A_RESTAURANT.test(p.name))
     )
     if (places.length >= (radius === RADIUS_STEPS[0] ? MIN_RESULTS_FIRST_STEP : 1)) break
   }
@@ -91,20 +95,33 @@ async function searchOverpass(midpoint: LatLng, bobaMode: boolean): Promise<Plac
   }
 }
 
-// ── Backup source: restaurants embedded in the map tiles ────────────────────
+// ── Backup source: places embedded in the map tiles ────────────────────
 // Fewer details (no address or cuisine), but served by the same host as the map.
 
 const TILE_ZOOM = 14
 const TILE_RINGS = [1, 2, 3]
 
-async function searchTiles(midpoint: LatLng, bobaMode: boolean): Promise<PlacesSearchResult> {
+function matchesTile(mode: SearchMode, subclass: string, name: string): boolean {
+  switch (mode) {
+    case 'restaurants':
+      return subclass === 'restaurant' && !NOT_A_RESTAURANT.test(name)
+    case 'boba':
+      return (
+        subclass === 'bubble_tea' ||
+        (['restaurant', 'fast_food', 'cafe'].includes(subclass) && BOBA_REGEX.test(name))
+      )
+    case 'bars':
+      return ['bar', 'pub', 'biergarten'].includes(subclass)
+  }
+}
+
+async function searchTiles(midpoint: LatLng, mode: SearchMode): Promise<PlacesSearchResult> {
   const tileJson = (await (await fetchOk(TILEJSON_URL)).json()) as { tiles: string[] }
   const n = 2 ** TILE_ZOOM
   const latRad = (midpoint.lat * Math.PI) / 180
   const cx = Math.floor(((midpoint.lng + 180) / 360) * n)
   const cy = Math.floor(((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2) * n)
   const tileMeters = (40075016 * Math.cos(latRad)) / n
-  const boba = new RegExp(BOBA_NAME, 'i')
 
   const found = new Map<string, PlaceResult>()
 
@@ -120,10 +137,7 @@ async function searchTiles(midpoint: LatLng, bobaMode: boolean): Promise<PlacesS
       const feature = layer.feature(i)
       const { name, subclass } = feature.properties
       if (typeof name !== 'string') continue
-      const matches = bobaMode
-        ? subclass === 'bubble_tea' ||
-          (['restaurant', 'fast_food', 'cafe'].includes(String(subclass)) && boba.test(name))
-        : subclass === 'restaurant' && !NOT_A_RESTAURANT.test(name)
+      const matches = matchesTile(mode, String(subclass), name)
       if (!matches) continue
       const geometry = feature.toGeoJSON(x, y, TILE_ZOOM).geometry
       if (geometry.type !== 'Point') continue
@@ -151,24 +165,24 @@ async function searchTiles(midpoint: LatLng, bobaMode: boolean): Promise<PlacesS
   return { places: nearest([...found.values()], midpoint), searchRadius: radius, usedFallback: false }
 }
 
-async function searchWithBackup(midpoint: LatLng, bobaMode = false): Promise<PlacesSearchResult> {
+async function searchWithBackup(midpoint: LatLng, mode: SearchMode): Promise<PlacesSearchResult> {
   try {
-    return await searchOverpass(midpoint, bobaMode)
+    return await searchOverpass(midpoint, mode)
   } catch (err) {
     console.warn('Overpass search failed, using map tiles instead:', err)
   }
   try {
-    return await searchTiles(midpoint, bobaMode)
+    return await searchTiles(midpoint, mode)
   } catch (err) {
     console.warn('Map tile search failed:', err)
-    throw new Error('Restaurant search is busy right now. Please try again in a minute.')
+    throw new Error('Search is busy right now. Please try again in a minute.')
   }
 }
 
-/** Find restaurants (or boba shops) nearest the midpoint. */
-export async function searchPlaces(midpoint: LatLng, bobaMode = false): Promise<PlacesSearchResult> {
+/** Find restaurants, boba shops or bars nearest the midpoint. */
+export async function searchPlaces(midpoint: LatLng, mode: SearchMode): Promise<PlacesSearchResult> {
   const [result, area] = await Promise.all([
-    searchWithBackup(midpoint, bobaMode),
+    searchWithBackup(midpoint, mode),
     lookupArea(midpoint),
   ])
   return { ...result, places: result.places.map((p) => ({ ...p, area })) }
