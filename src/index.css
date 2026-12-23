@@ -17,8 +17,3 @@ body {
 #root {
   height: 100%;
 }
-
-/* Prevent Google Maps autocomplete dropdown from being clipped */
-.pac-container {
-  z-index: 9999;
-}

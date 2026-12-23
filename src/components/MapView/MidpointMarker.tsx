@@ -1,4 +1,4 @@
-import { Marker, InfoWindow } from '@react-google-maps/api'
+import { Marker, Popup } from 'react-map-gl/maplibre'
 import { useState } from 'react'
 import type { LatLng } from '../../types'
 
@@ -12,22 +12,20 @@ export function MidpointMarker({ position }: Props) {
   return (
     <>
       <Marker
-        position={position}
-        onClick={() => setOpen((v) => !v)}
-        icon={{
-          path: 'M 0,-1 1,0 0,1 -1,0 Z',
-          scale: 12,
-          fillColor: '#8B5CF6',
-          fillOpacity: 1,
-          strokeColor: 'white',
-          strokeWeight: 2,
+        longitude={position.lng}
+        latitude={position.lat}
+        style={{ zIndex: 4 }}
+        onClick={(e) => {
+          e.originalEvent.stopPropagation()
+          setOpen((v) => !v)
         }}
-        title="Midpoint"
-      />
+      >
+        <div title="Midpoint" className="h-5 w-5 rotate-45 cursor-pointer border-2 border-white bg-violet-500 shadow" />
+      </Marker>
       {open && (
-        <InfoWindow position={position} onCloseClick={() => setOpen(false)}>
+        <Popup longitude={position.lng} latitude={position.lat} offset={16} onClose={() => setOpen(false)}>
           <span className="text-sm font-medium text-purple-700">Midpoint</span>
-        </InfoWindow>
+        </Popup>
       )}
     </>
   )

@@ -1,22 +1,17 @@
-import { useCallback, useRef } from 'react'
+import { useCallback } from 'react'
 import { useAppStore } from '../store/appStore'
 import { computeGeographicMidpoint } from '../utils/geo'
-import { searchWithFallback } from '../utils/places'
+import { searchPlaces } from '../utils/places'
+
+// Shared by every component using the hook, so only the newest search can write results
+let latestSearch = 0
 
 export function useMidpointSearch() {
-  const { setSearchState, mapRef } = useAppStore()
-  const serviceRef = useRef<google.maps.places.PlacesService | null>(null)
-
-  const getService = useCallback(() => {
-    if (!serviceRef.current && mapRef) {
-      serviceRef.current = new google.maps.places.PlacesService(mapRef)
-    }
-    return serviceRef.current
-  }, [mapRef])
+  const setSearchState = useAppStore((s) => s.setSearchState)
 
   const runSearch = useCallback(async () => {
     // Read fresh from store so stale closures don't cause missed updates
-    const { addresses, bobaMode } = useAppStore.getState()
+    const { addresses, bobaMode, setSelectedPlaceId } = useAppStore.getState()
     const geocoded = addresses
       .filter((a) => a.geocoded !== null)
       .map((a) => a.geocoded!)
@@ -26,34 +21,28 @@ export function useMidpointSearch() {
       return
     }
 
-    const service = getService()
-    if (!service) {
-      setSearchState({ status: 'error', error: 'Map not ready. Please try again.' })
-      return
-    }
-
-    setSearchState({ status: 'computing', error: undefined })
-
+    const search = ++latestSearch
     const midpoint = computeGeographicMidpoint(geocoded)
-
-    setSearchState({ status: 'searching', geographicMidpoint: midpoint })
+    setSelectedPlaceId(null)
+    setSearchState({
+      status: 'searching',
+      error: undefined,
+      geographicMidpoint: midpoint,
+      places: [],
+    })
 
     try {
-      const result = await searchWithFallback(service, midpoint, bobaMode)
-      setSearchState({
-        status: 'done',
-        places: result.places,
-        searchRadius: result.searchRadius,
-        usedFallback: result.usedFallback,
-        fallbackType: result.fallbackType,
-      })
+      const result = await searchPlaces(midpoint, bobaMode)
+      if (search !== latestSearch) return
+      setSearchState({ status: 'done', ...result })
     } catch (err) {
+      if (search !== latestSearch) return
       setSearchState({
         status: 'error',
         error: err instanceof Error ? err.message : 'Search failed.',
       })
     }
-  }, [getService, setSearchState])
+  }, [setSearchState])
 
   return { runSearch }
 }

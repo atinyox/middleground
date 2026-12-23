@@ -1,11 +1,7 @@
 import { useAppStore, selectCanAdd } from '../../store/appStore'
 import { AddressInput } from './AddressInput'
 
-interface Props {
-  isLoaded: boolean
-}
-
-export function AddressPanel({ isLoaded }: Props) {
+export function AddressPanel() {
   const { addresses, addAddress } = useAppStore()
   const canAdd = useAppStore(selectCanAdd)
 
@@ -16,7 +12,7 @@ export function AddressPanel({ isLoaded }: Props) {
       </h2>
       <div className="space-y-2">
         {addresses.map((entry, i) => (
-          <AddressInput key={entry.id} entry={entry} index={i} isLoaded={isLoaded} />
+          <AddressInput key={entry.id} entry={entry} index={i} />
         ))}
       </div>
       {canAdd && (

@@ -7,7 +7,6 @@ export interface AddressEntry {
   id: string
   raw: string
   geocoded: LatLng | null
-  placeId?: string
 }
 
 export interface PlaceResult {
@@ -15,11 +14,7 @@ export interface PlaceResult {
   name: string
   address: string
   location: LatLng
-  rating?: number
-  userRatingsTotal?: number
-  priceLevel?: number
-  types: string[]
-  photoRef?: string
+  cuisine?: string
 }
 
 export type SearchStatus = 'idle' | 'computing' | 'searching' | 'done' | 'error'
@@ -31,5 +26,4 @@ export interface SearchState {
   places: PlaceResult[]
   searchRadius: number
   usedFallback: boolean
-  fallbackType?: 'radius' | 'shopping_mall'
 }
