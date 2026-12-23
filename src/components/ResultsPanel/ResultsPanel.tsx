@@ -1,10 +1,12 @@
 import { useAppStore } from '../../store/appStore'
+import { SEARCH_MODES } from '../../constants/modes'
 import { PlaceCard } from './PlaceCard'
 import { EmptyState } from './EmptyState'
 import { Spinner } from '../common/Spinner'
 
 export function ResultsPanel() {
-  const { searchState } = useAppStore()
+  const { searchState, mode } = useAppStore()
+  const { plural } = SEARCH_MODES[mode]
   const { status, places, usedFallback, error } = searchState
 
   const isLoading = status === 'computing' || status === 'searching'
@@ -16,7 +18,7 @@ export function ResultsPanel() {
       <div className="flex flex-col items-center justify-center py-10 gap-3">
         <Spinner />
         <p className="text-sm text-gray-500">
-          {status === 'computing' ? 'Computing midpoint…' : 'Searching for restaurants…'}
+          {status === 'computing' ? 'Computing midpoint…' : `Searching for ${plural}…`}
         </p>
       </div>
     )
@@ -34,14 +36,14 @@ export function ResultsPanel() {
     <div className="overflow-y-auto px-4 pb-4">
       <div className="flex items-center justify-between mb-2">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-400">
-          Nearby restaurants
+          Nearby {plural}
         </h3>
         <span className="text-xs text-gray-400">{places.length} results</span>
       </div>
 
       {usedFallback && (
         <p className="text-xs text-amber-600 mb-2 bg-amber-50 rounded px-2 py-1.5 border border-amber-100">
-          No restaurants within 5 km — expanded search to {searchState.searchRadius / 1000} km.
+          No {plural} within 5 km — expanded search to {searchState.searchRadius / 1000} km.
         </p>
       )}
 

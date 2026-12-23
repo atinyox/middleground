@@ -3,6 +3,7 @@ import { useAppStore } from './store/appStore'
 import { AddressPanel } from './components/AddressPanel/AddressPanel'
 import { ResultsPanel } from './components/ResultsPanel/ResultsPanel'
 import { SearchButton } from './components/Controls/SearchButton'
+import { ModeToggle } from './components/Controls/ModeToggle'
 import { ShareButton } from './components/Controls/ShareButton'
 import { ErrorBanner } from './components/common/ErrorBanner'
 import { useHydrateFromUrl } from './hooks/useShareUrl'
@@ -13,8 +14,6 @@ const MapView = lazy(() => import('./components/MapView/MapView').then((m) => ({
 
 export default function App() {
   const searchState = useAppStore((s) => s.searchState)
-  const bobaMode = useAppStore((s) => s.bobaMode)
-  const toggleBobaMode = useAppStore((s) => s.toggleBobaMode)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const didHydrate = useHydrateFromUrl()
   const { runSearch } = useMidpointSearch()
@@ -53,17 +52,7 @@ export default function App() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                toggleBobaMode()
-                const { addresses } = useAppStore.getState()
-                if (addresses.filter((a) => a.geocoded).length >= 2) runSearch()
-              }}
-              title={bobaMode ? 'Switch back to restaurants' : 'Boba mode'}
-              className="text-xl leading-none opacity-60 hover:opacity-100 transition-opacity select-none"
-            >
-              {bobaMode ? '🍽️' : '🧋'}
-            </button>
+            <ModeToggle />
             {/* Close button — mobile only */}
           <button
             className="md:hidden ml-2 p-1 text-gray-400 hover:text-gray-600 transition-colors"
