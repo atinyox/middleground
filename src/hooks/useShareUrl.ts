@@ -4,20 +4,14 @@ import type { AddressEntry } from '../types'
 
 /**
  * Builds a shareable URL encoding all geocoded addresses as `a` params.
- * Format: ?a=raw|lat|lng|placeId  (placeId segment omitted if absent)
+ * Format: ?a=raw|lat|lng  (older links may carry a fourth segment, which is ignored)
  */
 export function buildShareUrl(addresses: AddressEntry[]): string {
   const params = new URLSearchParams()
   for (const addr of addresses) {
     if (!addr.geocoded) continue
     const { lat, lng } = addr.geocoded
-    const parts = [
-      addr.raw,
-      lat.toFixed(5),
-      lng.toFixed(5),
-    ]
-    if (addr.placeId) parts.push(addr.placeId)
-    params.append('a', parts.join('|'))
+    params.append('a', [addr.raw, lat.toFixed(5), lng.toFixed(5)].join('|'))
   }
   return `${window.location.origin}${window.location.pathname}?${params.toString()}`
 }
@@ -39,11 +33,11 @@ export function useHydrateFromUrl(): React.MutableRefObject<boolean> {
     const parsed = entries.flatMap((raw) => {
       const parts = raw.split('|')
       if (parts.length < 3) return []
-      const [rawText, latStr, lngStr, placeId] = parts
+      const [rawText, latStr, lngStr] = parts
       const lat = parseFloat(latStr)
       const lng = parseFloat(lngStr)
       if (isNaN(lat) || isNaN(lng)) return []
-      return [{ raw: rawText, geocoded: { lat, lng }, placeId }]
+      return [{ raw: rawText, geocoded: { lat, lng } }]
     })
 
     if (parsed.length === 0) return

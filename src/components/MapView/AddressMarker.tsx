@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Marker, InfoWindow } from '@react-google-maps/api'
+import { Marker, Popup } from 'react-map-gl/maplibre'
 import type { LatLng } from '../../types'
 
 interface Props {
@@ -15,26 +15,25 @@ export function AddressMarker({ id, position, label, canRemove, onDragEnd, onRem
   const [infoOpen, setInfoOpen] = useState(false)
 
   return (
-    <Marker
-      position={position}
-      draggable
-      label={{ text: label, color: 'white', fontWeight: 'bold', fontSize: '12px' }}
-      icon={{
-        path: google.maps.SymbolPath.CIRCLE,
-        scale: 14,
-        fillColor: '#3B82F6',
-        fillOpacity: 1,
-        strokeColor: 'white',
-        strokeWeight: 2,
-      }}
-      onClick={() => setInfoOpen((o) => !o)}
-      onDragEnd={(e) => {
-        if (!e.latLng) return
-        onDragEnd(id, { lat: e.latLng.lat(), lng: e.latLng.lng() })
-      }}
-    >
+    <>
+      <Marker
+        longitude={position.lng}
+        latitude={position.lat}
+        draggable
+        style={{ zIndex: 5 }}
+        onClick={(e) => {
+          e.originalEvent.stopPropagation()
+          setInfoOpen((o) => !o)
+        }}
+        onDragStart={() => setInfoOpen(false)}
+        onDragEnd={(e) => onDragEnd(id, { lat: e.lngLat.lat, lng: e.lngLat.lng })}
+      >
+        <div className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-blue-500 text-xs font-bold text-white shadow">
+          {label}
+        </div>
+      </Marker>
       {infoOpen && (
-        <InfoWindow onCloseClick={() => setInfoOpen(false)}>
+        <Popup longitude={position.lng} latitude={position.lat} offset={16} onClose={() => setInfoOpen(false)}>
           <div className="text-sm text-gray-700 flex flex-col gap-1 min-w-[80px]">
             <span className="font-semibold">Pin {label}</span>
             {canRemove && (
@@ -46,8 +45,8 @@ export function AddressMarker({ id, position, label, canRemove, onDragEnd, onRem
               </button>
             )}
           </div>
-        </InfoWindow>
+        </Popup>
       )}
-    </Marker>
+    </>
   )
 }

@@ -1,9 +1,6 @@
-import { useState, useEffect } from 'react'
-import { useLoadScript } from '@react-google-maps/api'
+import { lazy, Suspense, useState, useEffect } from 'react'
 import { useAppStore } from './store/appStore'
-import { ApiKeyGate } from './components/common/ApiKeyGate'
 import { AddressPanel } from './components/AddressPanel/AddressPanel'
-import { MapView } from './components/MapView/MapView'
 import { ResultsPanel } from './components/ResultsPanel/ResultsPanel'
 import { SearchButton } from './components/Controls/SearchButton'
 import { ShareButton } from './components/Controls/ShareButton'
@@ -11,42 +8,21 @@ import { ErrorBanner } from './components/common/ErrorBanner'
 import { useHydrateFromUrl } from './hooks/useShareUrl'
 import { useMidpointSearch } from './hooks/useMidpointSearch'
 
-const LIBRARIES: ('places')[] = ['places']
-const API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY
+// The map library is large, so let the address form show up first
+const MapView = lazy(() => import('./components/MapView/MapView').then((m) => ({ default: m.MapView })))
 
 export default function App() {
-  if (!API_KEY) return <ApiKeyGate />
-  return <AppInner />
-}
-
-function AppInner() {
-  const { isLoaded, loadError } = useLoadScript({
-    googleMapsApiKey: API_KEY,
-    libraries: LIBRARIES,
-  })
-
   const searchState = useAppStore((s) => s.searchState)
-  const mapRef = useAppStore((s) => s.mapRef)
   const bobaMode = useAppStore((s) => s.bobaMode)
   const toggleBobaMode = useAppStore((s) => s.toggleBobaMode)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const didHydrate = useHydrateFromUrl()
   const { runSearch } = useMidpointSearch()
 
-  // Auto-run search once the map is ready if the page was opened via a shared URL
+  // Auto-run search if the page was opened via a shared URL
   useEffect(() => {
-    if (didHydrate.current && mapRef) {
-      runSearch()
-    }
-  }, [mapRef]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  if (loadError) {
-    return (
-      <div className="flex h-screen items-center justify-center text-red-600 text-sm">
-        Failed to load Google Maps: {loadError.message}
-      </div>
-    )
-  }
+    if (didHydrate.current) runSearch()
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="flex h-full overflow-hidden bg-gray-50">
@@ -102,7 +78,7 @@ function AppInner() {
         </div>
 
         <div className="pt-4 pb-3">
-          <AddressPanel isLoaded={isLoaded} />
+          <AddressPanel />
         </div>
 
         <div className="px-4 pb-4 border-b border-gray-100 flex flex-col gap-2">
@@ -121,13 +97,15 @@ function AppInner() {
 
       {/* Map */}
       <main className="flex-1 relative">
-        {isLoaded ? (
+        <Suspense
+          fallback={
+            <div className="flex h-full items-center justify-center">
+              <div className="text-sm text-gray-400">Loading map…</div>
+            </div>
+          }
+        >
           <MapView />
-        ) : (
-          <div className="flex h-full items-center justify-center">
-            <div className="text-sm text-gray-400">Loading map…</div>
-          </div>
-        )}
+        </Suspense>
 
         {/* Floating open button — mobile only */}
         <button

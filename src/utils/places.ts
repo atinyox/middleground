@@ -1,95 +1,161 @@
+import { VectorTile } from '@mapbox/vector-tile'
+import { PbfReader } from 'pbf'
 import type { LatLng, PlaceResult } from '../types'
-import { RADIUS_STEPS } from '../constants'
+import {
+  MAX_RESULTS,
+  MIN_RESULTS_FIRST_STEP,
+  NORMAL_RADIUS,
+  OVERPASS_URL,
+  RADIUS_STEPS,
+  TILEJSON_URL,
+} from '../constants'
+import { haversineDistance } from './geo'
+import { fetchOk } from './http'
 
-export async function reverseGeocode(latLng: LatLng): Promise<string> {
-  const geocoder = new google.maps.Geocoder()
-  const { results } = await geocoder.geocode({ location: latLng })
-  return results[0]?.formatted_address ?? `${latLng.lat.toFixed(5)}, ${latLng.lng.toFixed(5)}`
-}
-
-export interface FallbackResult {
+export interface PlacesSearchResult {
   places: PlaceResult[]
   searchRadius: number
   usedFallback: boolean
-  fallbackType?: 'radius' | 'shopping_mall'
 }
 
-function mapPlaceResult(
-  result: google.maps.places.PlaceResult
-): PlaceResult | null {
-  const location = result.geometry?.location
-  if (!location || !result.place_id || !result.name) return null
+const BOBA_NAME = 'boba|bubble tea|milk tea'
 
+function nearest(places: PlaceResult[], midpoint: LatLng): PlaceResult[] {
+  return places
+    .map((place) => ({ place, d: haversineDistance(midpoint, place.location) }))
+    .sort((a, b) => a.d - b.d)
+    .slice(0, MAX_RESULTS)
+    .map(({ place }) => place)
+}
+
+// ── Main source: Overpass (live OpenStreetMap data) ─────────────────────────
+
+interface OverpassElement {
+  type: string
+  id: number
+  lat?: number
+  lon?: number
+  center?: { lat: number; lon: number }
+  tags?: Record<string, string>
+}
+
+function overpassQuery({ lat, lng }: LatLng, radius: number, bobaMode: boolean): string {
+  const around = `nwr(around:${radius},${lat.toFixed(5)},${lng.toFixed(5)})`
+  const food = '[amenity~"^(restaurant|fast_food|cafe)$"]'
+  const filters = bobaMode
+    ? [`${food}[cuisine~"bubble_tea"][name]`, `${food}[name~"${BOBA_NAME}",i]`, '[shop="bubble_tea"][name]']
+    : ['[amenity~"^(restaurant|fast_food)$"][name]']
+  return `[out:json][timeout:10];(${filters.map((f) => `${around}${f};`).join('')});out center tags;`
+}
+
+function fromOverpass(el: OverpassElement): PlaceResult | null {
+  const lat = el.lat ?? el.center?.lat
+  const lng = el.lon ?? el.center?.lon
+  const t = el.tags
+  if (lat === undefined || lng === undefined || !t?.name) return null
+  const street = [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' ')
   return {
-    placeId: result.place_id,
-    name: result.name,
-    address: result.vicinity ?? '',
-    location: { lat: location.lat(), lng: location.lng() },
-    rating: result.rating,
-    userRatingsTotal: result.user_ratings_total,
-    priceLevel: result.price_level,
-    types: result.types ?? [],
-    photoRef: result.photos?.[0]?.getUrl({ maxWidth: 400 }),
+    placeId: `${el.type}/${el.id}`,
+    name: t.name,
+    address: [street, t['addr:city']].filter(Boolean).join(', '),
+    location: { lat, lng },
+    cuisine: t.cuisine?.split(';').map((c) => c.trim().replace(/_/g, ' ')).slice(0, 2).join(', '),
   }
 }
 
-function nearbySearch(
-  service: google.maps.places.PlacesService,
-  request: google.maps.places.PlaceSearchRequest
-): Promise<google.maps.places.PlaceResult[]> {
-  return new Promise((resolve, reject) => {
-    service.nearbySearch(request, (results, status) => {
-      if (status === google.maps.places.PlacesServiceStatus.OK && results) {
-        resolve(results)
-      } else if (status === google.maps.places.PlacesServiceStatus.ZERO_RESULTS) {
-        resolve([])
-      } else {
-        reject(new Error(`Places API error: ${status}`))
-      }
+async function searchOverpass(midpoint: LatLng, bobaMode: boolean): Promise<PlacesSearchResult> {
+  let places: PlaceResult[] = []
+  let radius = RADIUS_STEPS[0]
+  for (radius of RADIUS_STEPS) {
+    const res = await fetchOk(OVERPASS_URL, {
+      method: 'POST',
+      body: new URLSearchParams({ data: overpassQuery(midpoint, radius, bobaMode) }),
+      timeoutMs: 8000,
     })
-  })
+    const data = (await res.json()) as { elements: OverpassElement[]; remark?: string }
+    // Overpass reports its own timeouts as HTTP 200 with a "remark"
+    if (data.remark?.includes('error')) throw new Error(data.remark)
+    places = data.elements.map(fromOverpass).filter((p): p is PlaceResult => p !== null)
+    if (places.length >= (radius === RADIUS_STEPS[0] ? MIN_RESULTS_FIRST_STEP : 1)) break
+  }
+  return {
+    places: nearest(places, midpoint),
+    searchRadius: radius,
+    usedFallback: radius > NORMAL_RADIUS,
+  }
 }
 
-/**
- * Search for restaurants (or boba shops) near the midpoint using Google Places
- * Nearby Search, expanding radius if needed, falling back to shopping malls.
- */
-export async function searchWithFallback(
-  service: google.maps.places.PlacesService,
-  midpoint: LatLng,
-  bobaMode = false
-): Promise<FallbackResult> {
-  const location = new google.maps.LatLng(midpoint.lat, midpoint.lng)
-  const baseRequest = bobaMode
-    ? { keyword: 'boba tea' }
-    : { type: 'restaurant' as const }
+// ── Backup source: restaurants embedded in the map tiles ────────────────────
+// Fewer details (no address or cuisine), but served by the same host as the map.
 
-  for (const radius of RADIUS_STEPS) {
-    const raw = await nearbySearch(service, { location, radius, ...baseRequest })
+const TILE_ZOOM = 14
+const TILE_RINGS = [1, 2, 3]
 
-    if (raw.length > 0) {
-      const places = raw.map(mapPlaceResult).filter(Boolean) as PlaceResult[]
-      return {
-        places,
-        searchRadius: radius,
-        usedFallback: radius > RADIUS_STEPS[0],
-        fallbackType: radius > RADIUS_STEPS[0] ? 'radius' : undefined,
-      }
+async function searchTiles(midpoint: LatLng, bobaMode: boolean): Promise<PlacesSearchResult> {
+  const tileJson = (await (await fetchOk(TILEJSON_URL)).json()) as { tiles: string[] }
+  const n = 2 ** TILE_ZOOM
+  const latRad = (midpoint.lat * Math.PI) / 180
+  const cx = Math.floor(((midpoint.lng + 180) / 360) * n)
+  const cy = Math.floor(((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2) * n)
+  const tileMeters = (40075016 * Math.cos(latRad)) / n
+  const boba = new RegExp(BOBA_NAME, 'i')
+
+  const found = new Map<string, PlaceResult>()
+
+  const loadTile = async (tx: number, y: number) => {
+    if (y < 0 || y >= n) return
+    const x = ((tx % n) + n) % n
+    const url = tileJson.tiles[0]
+      .replace('{z}', String(TILE_ZOOM))
+      .replace('{x}', String(x))
+      .replace('{y}', String(y))
+    const layer = new VectorTile(new PbfReader(await (await fetchOk(url)).arrayBuffer())).layers.poi
+    for (let i = 0; i < (layer?.length ?? 0); i++) {
+      const feature = layer.feature(i)
+      const { name, subclass } = feature.properties
+      if (typeof name !== 'string') continue
+      const matches = bobaMode
+        ? subclass === 'bubble_tea' ||
+          (['restaurant', 'fast_food', 'cafe'].includes(String(subclass)) && boba.test(name))
+        : subclass === 'restaurant' || subclass === 'fast_food'
+      if (!matches) continue
+      const geometry = feature.toGeoJSON(x, y, TILE_ZOOM).geometry
+      if (geometry.type !== 'Point') continue
+      const [lng, lat] = geometry.coordinates
+      // Tiles overlap slightly at the edges, so key by name and position
+      const key = `tile/${name}/${lat.toFixed(4)}/${lng.toFixed(4)}`
+      found.set(key, { placeId: key, name, address: '', location: { lat, lng } })
     }
   }
 
-  // All radii exhausted — try shopping malls as last resort
-  const raw = await nearbySearch(service, {
-    location,
-    radius: RADIUS_STEPS[RADIUS_STEPS.length - 1],
-    type: 'shopping_mall',
-  })
+  let radius = 0
+  for (const ring of TILE_RINGS) {
+    const jobs: Promise<void>[] = []
+    for (let dx = -ring; dx <= ring; dx++) {
+      for (let dy = -ring; dy <= ring; dy++) {
+        const isNew = ring === TILE_RINGS[0] || Math.max(Math.abs(dx), Math.abs(dy)) === ring
+        if (isNew) jobs.push(loadTile(cx + dx, cy + dy))
+      }
+    }
+    await Promise.all(jobs)
+    radius = Math.round(ring * tileMeters)
+    if (found.size >= MIN_RESULTS_FIRST_STEP) break
+  }
 
-  const places = raw.map(mapPlaceResult).filter(Boolean) as PlaceResult[]
-  return {
-    places,
-    searchRadius: RADIUS_STEPS[RADIUS_STEPS.length - 1],
-    usedFallback: true,
-    fallbackType: 'shopping_mall',
+  return { places: nearest([...found.values()], midpoint), searchRadius: radius, usedFallback: false }
+}
+
+/** Find restaurants (or boba shops) nearest the midpoint. */
+export async function searchPlaces(midpoint: LatLng, bobaMode = false): Promise<PlacesSearchResult> {
+  try {
+    return await searchOverpass(midpoint, bobaMode)
+  } catch (err) {
+    console.warn('Overpass search failed, using map tiles instead:', err)
+  }
+  try {
+    return await searchTiles(midpoint, bobaMode)
+  } catch (err) {
+    console.warn('Map tile search failed:', err)
+    throw new Error('Restaurant search is busy right now. Please try again in a minute.')
   }
 }

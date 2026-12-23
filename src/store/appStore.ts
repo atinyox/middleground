@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { Map as MapLibreMap } from 'maplibre-gl'
 import type { AddressEntry, LatLng, SearchState } from '../types'
 import { MIN_ADDRESSES, MAX_ADDRESSES } from '../constants'
 
@@ -11,8 +12,8 @@ interface AppStore {
   addresses: AddressEntry[]
   addAddress: () => void
   removeAddress: (id: string) => void
-  updateAddress: (id: string, raw: string, geocoded?: { lat: number; lng: number } | null, placeId?: string) => void
-  hydrateAddresses: (entries: { raw: string; geocoded: LatLng; placeId?: string }[]) => void
+  updateAddress: (id: string, raw: string, geocoded?: LatLng | null) => void
+  hydrateAddresses: (entries: { raw: string; geocoded: LatLng }[]) => void
 
   // Search results
   searchState: SearchState
@@ -24,8 +25,8 @@ interface AppStore {
   setSelectedPlaceId: (id: string | null) => void
 
   // Map instance (for panTo, fitBounds)
-  mapRef: google.maps.Map | null
-  setMapRef: (map: google.maps.Map) => void
+  mapRef: MapLibreMap | null
+  setMapRef: (map: MapLibreMap) => void
 
   // Drag-to-place pin state
   draggingPinId: string | null
@@ -65,11 +66,11 @@ export const useAppStore = create<AppStore>((set) => ({
           : s.addresses,
     })),
 
-  updateAddress: (id, raw, geocoded, placeId) =>
+  updateAddress: (id, raw, geocoded) =>
     set((s) => ({
       addresses: s.addresses.map((a) =>
         a.id === id
-          ? { ...a, raw, geocoded: geocoded ?? null, placeId }
+          ? { ...a, raw, geocoded: geocoded ?? null }
           : a
       ),
     })),
@@ -80,7 +81,6 @@ export const useAppStore = create<AppStore>((set) => ({
       id: nextId(),
       raw: e.raw,
       geocoded: e.geocoded,
-      placeId: e.placeId,
     }))
     // Pad up to MIN_ADDRESSES with blanks if needed
     while (hydrated.length < MIN_ADDRESSES) {

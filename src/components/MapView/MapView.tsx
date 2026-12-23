@@ -1,23 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { GoogleMap, Marker } from '@react-google-maps/api'
+import { LngLatBounds, type Map as MapLibreMap } from 'maplibre-gl'
+import { Map, Marker, NavigationControl } from 'react-map-gl/maplibre'
+import 'maplibre-gl/dist/maplibre-gl.css'
 import { useAppStore } from '../../store/appStore'
-import { DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM, MIN_ADDRESSES } from '../../constants'
+import { DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM, MAP_STYLE_URL, MIN_ADDRESSES, RESULT_MAP_ZOOM } from '../../constants'
 import { AddressMarker } from './AddressMarker'
 import { MidpointMarker } from './MidpointMarker'
 import { PlaceMarker } from './PlaceMarker'
-import { pixelToLatLng } from '../../utils/geo'
-import { reverseGeocode } from '../../utils/places'
+import { reverseGeocode } from '../../utils/geocode'
 import { useMidpointSearch } from '../../hooks/useMidpointSearch'
 import type { LatLng } from '../../types'
 
-const MAP_CONTAINER_STYLE = { width: '100%', height: '100%' }
+function fit(map: MapLibreMap, bounds: LngLatBounds) {
+  if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 60, maxZoom: RESULT_MAP_ZOOM })
+}
 
-const MAP_OPTIONS: google.maps.MapOptions = {
-  mapTypeControl: false,
-  streetViewControl: false,
-  fullscreenControl: true,
-  zoomControl: true,
-  clickableIcons: false,
+function eventToLatLng(map: MapLibreMap, e: React.DragEvent<HTMLDivElement>): LatLng {
+  const rect = e.currentTarget.getBoundingClientRect()
+  const { lat, lng } = map.unproject([e.clientX - rect.left, e.clientY - rect.top])
+  return { lat, lng }
 }
 
 export function MapView() {
@@ -26,20 +27,15 @@ export function MapView() {
   const didInitialFit = useRef(false)
   const [dropPreview, setDropPreview] = useState<LatLng | null>(null)
 
-  const onLoad = useCallback(
-    (map: google.maps.Map) => setMapRef(map),
-    [setMapRef]
-  )
-
   // On initial load: if addresses were pre-populated from a shared URL, zoom to fit them.
   // Runs only once when mapRef is first available — not on every address change.
   useEffect(() => {
     if (didInitialFit.current || !mapRef || searchState.status !== 'idle') return
     const geocoded = addresses.filter((a) => a.geocoded).map((a) => a.geocoded!)
     if (geocoded.length === 0) return
-    const bounds = new google.maps.LatLngBounds()
+    const bounds = new LngLatBounds()
     geocoded.forEach((loc) => bounds.extend(loc))
-    mapRef.fitBounds(bounds, 80)
+    fit(mapRef, bounds)
     didInitialFit.current = true
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapRef])
@@ -48,25 +44,21 @@ export function MapView() {
   useEffect(() => {
     if (!mapRef || searchState.status !== 'done') return
 
-    const bounds = new google.maps.LatLngBounds()
-    let hasPoints = false
+    const bounds = new LngLatBounds()
 
     for (const a of addresses) {
       if (a.geocoded) {
         bounds.extend(a.geocoded)
-        hasPoints = true
       }
     }
     if (searchState.geographicMidpoint) {
       bounds.extend(searchState.geographicMidpoint)
-      hasPoints = true
     }
     for (const p of searchState.places) {
       bounds.extend(p.location)
-      hasPoints = true
     }
 
-    if (hasPoints) mapRef.fitBounds(bounds, 60)
+    fit(mapRef, bounds)
   }, [searchState, addresses, mapRef])
 
   const autoSearch = useCallback(() => {
@@ -79,8 +71,7 @@ export function MapView() {
   const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault()
     if (!mapRef) return
-    const rect = e.currentTarget.getBoundingClientRect()
-    setDropPreview(pixelToLatLng(mapRef, e.clientX - rect.left, e.clientY - rect.top))
+    setDropPreview(eventToLatLng(mapRef, e))
   }, [mapRef])
 
   const handleDrop = useCallback(async (e: React.DragEvent<HTMLDivElement>) => {
@@ -89,8 +80,7 @@ export function MapView() {
     setDropPreview(null)
     const id = e.dataTransfer.getData('addressId')
     if (!id || !mapRef) return
-    const rect = e.currentTarget.getBoundingClientRect()
-    const latLng = pixelToLatLng(mapRef, e.clientX - rect.left, e.clientY - rect.top)
+    const latLng = eventToLatLng(mapRef, e)
     updateAddress(id, 'Placing pin\u2026', latLng)
     const address = await reverseGeocode(latLng)
     updateAddress(id, address, latLng)
@@ -121,13 +111,22 @@ export function MapView() {
           onDragLeave={() => setDropPreview(null)}
         />
       )}
-      <GoogleMap
-        mapContainerStyle={MAP_CONTAINER_STYLE}
-        center={DEFAULT_MAP_CENTER}
-        zoom={DEFAULT_MAP_ZOOM}
-        options={MAP_OPTIONS}
-        onLoad={onLoad}
+      <Map
+        initialViewState={{
+          longitude: DEFAULT_MAP_CENTER.lng,
+          latitude: DEFAULT_MAP_CENTER.lat,
+          zoom: DEFAULT_MAP_ZOOM,
+        }}
+        mapStyle={MAP_STYLE_URL}
+        dragRotate={false}
+        touchPitch={false}
+        onLoad={(e) => {
+          e.target.touchZoomRotate.disableRotation()
+          setMapRef(e.target)
+        }}
       >
+        <NavigationControl position="top-right" showCompass={false} />
+
         {addresses.map((a, i) =>
           a.geocoded ? (
             <AddressMarker
@@ -144,20 +143,11 @@ export function MapView() {
 
         {/* Ghost marker showing where the pin will land */}
         {dropPreview && ghostLabel && (
-          <Marker
-            position={dropPreview}
-            label={{ text: ghostLabel, color: 'white', fontWeight: 'bold', fontSize: '12px' }}
-            icon={{
-              path: google.maps.SymbolPath.CIRCLE,
-              scale: 14,
-              fillColor: '#3B82F6',
-              fillOpacity: 0.5,
-              strokeColor: 'white',
-              strokeWeight: 2,
-              strokeOpacity: 0.6,
-            }}
-            zIndex={20}
-          />
+          <Marker longitude={dropPreview.lng} latitude={dropPreview.lat} style={{ zIndex: 20 }}>
+            <div className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-blue-500 text-xs font-bold text-white opacity-60">
+              {ghostLabel}
+            </div>
+          </Marker>
         )}
 
         {searchState.geographicMidpoint && (
@@ -167,7 +157,7 @@ export function MapView() {
         {searchState.places.map((p) => (
           <PlaceMarker key={p.placeId} place={p} />
         ))}
-      </GoogleMap>
+      </Map>
     </div>
   )
 }
