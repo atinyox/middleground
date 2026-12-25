@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import type { AddressEntry, LatLng, SearchState } from '../types'
 import { MIN_ADDRESSES, MAX_ADDRESSES } from '../constants'
-import type { SearchMode } from '../constants/modes'
+import { DEFAULT_MODE, type SearchMode } from '../constants/modes'
 
 function makeBlankEntry(id: string): AddressEntry {
   return { id, raw: '', geocoded: null }
@@ -104,7 +104,7 @@ export const useAppStore = create<AppStore>((set) => ({
   draggingPinId: null,
   setDraggingPinId: (id) => set({ draggingPinId: id }),
 
-  mode: 'restaurants',
+  mode: DEFAULT_MODE,
   setMode: (mode) => set({ mode }),
 }))
 
