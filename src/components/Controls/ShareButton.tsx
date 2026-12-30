@@ -4,12 +4,13 @@ import { buildShareUrl } from '../../hooks/useShareUrl'
 
 export function ShareButton() {
   const addresses = useAppStore((s) => s.addresses)
+  const mode = useAppStore((s) => s.mode)
   const [copied, setCopied] = useState(false)
 
   const canShare = addresses.some((a) => a.geocoded !== null)
 
   const handleShare = async () => {
-    const url = buildShareUrl(addresses)
+    const url = buildShareUrl(addresses, mode)
 
     // Update browser URL bar in place
     const params = new URL(url).search
